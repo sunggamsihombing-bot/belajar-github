@@ -1,0 +1,47 @@
+name: Pemeriksaan perubahan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  periksa-repo:
+    name: periksa-repo
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Periksa konflik dan berkas rahasia
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import re
+          import subprocess
+          import sys
+          from pathlib import PurePosixPath
+
+          def check_tree():
+              paths = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+              for path in filter(None, paths):
+                  name = PurePosixPath(path.decode("utf-8", "surrogateescape")).name.lower()
+                  if (name in {".env", ".dev.vars", "id_rsa", "id_ed25519"}
+                      or name.endswith((".p12", ".pfx", ".key"))
+                      or re.fullmatch(r"\.(?:env|dev\.vars)\.(?:local|production|development|staging)(?:\.local)?", name)):
+                      sys.exit("Berkas kredensial terdeteksi. Keluarkan dari Git dan periksa isinya secara lokal.")
+              # Do not print matching lines or execute code from incoming branches.
+              result = subprocess.run(["git", "grep", "-I", "-q", "-E", "^(<{7}|>{7})([[:space:]]|$)", "HEAD", "--"])
+              if result.returncode == 0:
+                  sys.exit("Selesaikan penanda konflik Git pada berkas teks.")
+              if result.returncode != 1:
+                  sys.exit("Pemeriksaan berkas teks tidak selesai.")
+
+          check_tree()
+          PY
